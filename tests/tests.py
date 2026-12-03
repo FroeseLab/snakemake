@@ -27,7 +27,11 @@ from snakemake.settings.enums import RerunTrigger, PersistenceBackend
 
 from snakemake.settings.types import Batch, MaxJobsPerTimespan
 from snakemake.shell import shell
-from snakemake.exceptions import AmbiguousRuleException, WorkflowError
+from snakemake.exceptions import (
+    AmbiguousRuleException,
+    IncompleteFilesException,
+    WorkflowError,
+)
 
 sys.path.insert(0, os.path.dirname(__file__))
 
@@ -3351,6 +3355,65 @@ def test_update_flag_fail_cleanup():
     tmpdir = run(workdir, shouldfail=True, cleanup=False, check_results=False)
 
     assert not os.path.exists(os.path.join(tmpdir, "test.txt"))
+    shutil.rmtree(tmpdir, ignore_errors=ON_WINDOWS)
+
+
+def _crash_with_incomplete_update_output(path):
+    """Run the workflow until Snakemake is killed, leaving db.txt incomplete."""
+    tmpdir = run(path, shellcmd="snakemake -c1", shouldfail=True, cleanup=False)
+    assert (tmpdir / "db.txt").read_text() == "partial\n"
+    (tmpdir / "crash").unlink()
+    # the killed Snakemake process left its lock behind
+    run(
+        path,
+        tmpdir=tmpdir,
+        shellcmd="snakemake --unlock",
+        check_results=False,
+        cleanup=False,
+    )
+    return tmpdir
+
+
+@skip_on_windows  # the workflow uses shell commands and kill
+def test_rerun_incomplete_update_output_successful_rerun():
+    """A rerun of an incomplete update() output must not build on it.
+
+    Snakemake is killed after rule a appended a partial line to db.txt, so
+    db.txt is marked as incomplete. Rerunning with --rerun-incomplete updates
+    the partial file instead of starting from scratch, and the result is
+    recorded as complete.
+    """
+    path = dpath("test_rerun_incomplete_update")
+    tmpdir = _crash_with_incomplete_update_output(path)
+
+    (tmpdir / "ok").touch()
+    run(path, tmpdir=tmpdir, force_incomplete=True, check_results=False, cleanup=False)
+    assert (tmpdir / "db.txt").read_text() == "partial\ncomplete\n"
+    shutil.rmtree(tmpdir, ignore_errors=ON_WINDOWS)
+
+
+@skip_on_windows  # the workflow uses shell commands and kill
+def test_rerun_incomplete_update_output_failed_rerun():
+    """A failed rerun must not restore an incomplete update() output as complete.
+
+    Snakemake is killed after rule a appended a partial line to db.txt, so
+    db.txt is marked as incomplete. Rerunning with --rerun-incomplete fails
+    again: the partial file was backed up before the rerun and is restored,
+    and its incomplete marker is removed. The partial file must instead be
+    removed or stay marked as incomplete.
+    """
+    path = dpath("test_rerun_incomplete_update")
+    tmpdir = _crash_with_incomplete_update_output(path)
+
+    run(path, tmpdir=tmpdir, force_incomplete=True, shouldfail=True, cleanup=False)
+    if (tmpdir / "db.txt").exists():
+        run(
+            path,
+            tmpdir=tmpdir,
+            executor="dryrun",
+            shouldfail=IncompleteFilesException,
+            cleanup=False,
+        )
     shutil.rmtree(tmpdir, ignore_errors=ON_WINDOWS)
 
 

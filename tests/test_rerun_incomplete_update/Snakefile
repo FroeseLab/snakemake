@@ -1,0 +1,12 @@
+rule a:
+    output:
+        update("db.txt"),
+    # Appends a partial line, then:
+    # - if "crash" exists: kills Snakemake itself, leaving db.txt incomplete
+    # - if "ok" exists: completes the output
+    # - otherwise: fails
+    shell:
+        "echo partial >> {output}; "
+        "if [ -e crash ]; then kill -9 $PPID; sleep 10; fi; "
+        "test -e ok; "
+        "echo complete >> {output}"
