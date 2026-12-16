@@ -1,0 +1,18 @@
+rule final:
+    input:
+        "middle.txt",
+    output:
+        "result.txt",
+    shell:
+        "cp {input} {output}"
+
+
+rule first:
+    output:
+        ensure("middle.txt", non_empty=True),
+    params:
+        value=config["value"],
+    # exits 0 but writes an empty output while fail.flag exists, failing the
+    # ensure check, simulating a transient error
+    shell:
+        "if test -e fail.flag; then touch {output}; else echo {params.value} > {output}; fi"

@@ -1,0 +1,17 @@
+rule final:
+    input:
+        "middle.txt",
+    output:
+        "result.txt",
+    shell:
+        "cp {input} {output}"
+
+
+rule first:
+    output:
+        "middle.txt",
+    params:
+        value=config["value"],
+    # fails while fail.flag exists, simulating a transient error
+    shell:
+        "test ! -e fail.flag && echo {params.value} > {output}"

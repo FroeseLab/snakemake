@@ -3570,6 +3570,58 @@ def test_failed_intermediate():
     shutil.rmtree(tmpdir, ignore_errors=ON_WINDOWS)
 
 
+@skip_on_windows  # the workflows use shell commands
+@pytest.mark.parametrize(
+    "snakefile",
+    [
+        # rule first exits non-zero
+        "Snakefile",
+        # rule first exits 0, but its empty output fails ensure(non_empty=True)
+        "Snakefile_ensure",
+    ],
+)
+@pytest.mark.parametrize("backend", [PersistenceBackend.FILE, PersistenceBackend.DB])
+def test_failed_intermediate_retry(snakefile, backend):
+    """A failed job must not record metadata of the attempt.
+
+    A changed parameter triggers a rerun of rule first, which fails because
+    of a transient error. Retrying with the same new parameter value must
+    rerun both rules. If the failed attempt recorded its parameters, the
+    retry sees no change and keeps the old result.
+
+    See https://github.com/snakemake/snakemake/pull/4403#issuecomment-7768061894
+    """
+    path = dpath("test_failed_intermediate_retry")
+
+    def run_with(value, **kwargs):
+        return run(
+            path,
+            snakefile=snakefile,
+            config={"value": value},
+            persistence_backend=backend,
+            check_results=False,
+            cleanup=False,
+            **kwargs,
+        )
+
+    # first run: succeeds with the old value
+    tmpdir = run_with("old")
+    assert (tmpdir / "result.txt").read_text().strip() == "old"
+
+    # second run: the new value triggers a rerun, which fails transiently
+    (tmpdir / "fail.flag").touch()
+    run_with("new", tmpdir=tmpdir, shouldfail=True)
+    assert (tmpdir / "result.txt").read_text().strip() == "old"
+
+    # third run: the error is resolved, retrying with the new value must
+    # rerun both rules
+    (tmpdir / "fail.flag").unlink()
+    run_with("new", tmpdir=tmpdir, force_incomplete=True)
+    assert (tmpdir / "result.txt").read_text().strip() == "new"
+
+    shutil.rmtree(tmpdir, ignore_errors=ON_WINDOWS)
+
+
 def test_github_issue2848():
     # Should fail on parsing with ChildIOException, on Windows previously failed during execution
     run(
